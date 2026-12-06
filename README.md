@@ -11,8 +11,10 @@ Explore relationships between game genre combinations, novelty and popularity us
 - Define novelty as log(1 + number of genres) / combination frequency, retaining combinations with at least five records.
 - Explore associations, K-means clustering and Random Forest classification.
 
-## My contributions
-API data collection, preprocessing and correlation analysis.
+## My contributions and follow-up improvements
+- Original coursework: API data collection, preprocessing and correlation analysis.
+- AI-assisted portfolio follow-up: Identified target leakage in the original Random Forest classifier and redesigned the evaluation pipeline using training-only thresholds, leakage-controlled feature sets, majority baselines, and five-fold cross-validation. Verified the revised pipeline using synthetic-data and mocked API tests.
+- The reconstructed Python workflow includes collection, aggregation, model comparison and visualization. Fourteen automated tests were reported passing; real-data predictive performance remains unmeasured.
 
 ## Limitations
 The original exploratory classifier includes variables used to define its target, which creates target leakage. Its performance must not be presented as independent predictive accuracy. Example association-rule transactions are illustrative, not evidence from the full dataset. No independently validated forecast is claimed.
