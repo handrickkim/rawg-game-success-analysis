@@ -14,3 +14,6 @@ No actual dataset or results are currently available for this follow-up. It has 
 
 ## Update: re-run tooling and code verification
 `pipeline/` adds a Python collection script, aggregation and a port of `compare_models.R`. Tests (`tests/test_pipeline.py`, mocked HTTP, synthetic data) confirm: threshold from training rows only; identical test rows and deterministic output; on synthetic data where `avg_added` is independent of the other features, the leaky control reaches ROC-AUC > 0.95 while novelty-only and genre-structure stay < 0.75 — demonstrating the leakage mechanism, not any property of RAWG data. Real-data results remain unavailable (API unreachable here, no key supplied).
+
+## Update: baseline and fold-wise thresholds
+`pipeline/compare_models.py` now adds a majority-class baseline and a K-fold CV whose success threshold is recomputed from each fold's training rows only (the single-split script already used train-only thresholds). On synthetic data with no signal, the leaky control reaches ROC-AUC ≈ 1 while honest models stay near the baseline's 0.5 — this demonstrates the leakage mechanism only. Real-data performance is not measured.

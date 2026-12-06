@@ -91,6 +91,7 @@ class TestLeakageDesign(unittest.TestCase):
         r1, _ = M.run(synth()); r2, _ = M.run(synth())
         pd.testing.assert_frame_equal(r1, r2)
         self.assertEqual(list(r1["model"]), list(M.FEATURES))
+        self.assertEqual(r1["model"].iloc[0], "majority_baseline")
 
     def test_leaky_control_detects_leakage_on_pure_noise(self):
         # added is independent of novelty/structure here: only the leaky model can score high
@@ -100,6 +101,16 @@ class TestLeakageDesign(unittest.TestCase):
         self.assertLess(auc["novelty_only"], 0.75)
         self.assertLess(auc["genre_structure"], 0.75)
 
+    def test_majority_baseline_has_chance_auc_and_matches_prevalence(self):
+        r, _ = M.run(synth(n=400))
+        b = r[r.model == "majority_baseline"].iloc[0]
+        self.assertAlmostEqual(b.roc_auc, 0.5)
+        train, test, _ = M.split_and_label(M.prepare(synth(n=400)))
+        maj = int(train["success"].mean() >= 0.5)
+        self.assertAlmostEqual(b.accuracy, float((test["success"] == maj).mean()))
+        if maj == 0:
+            self.assertEqual((b.precision, b.recall, b.f1), (0, 0, 0))
+
     def test_bad_inputs_rejected(self):
         with self.assertRaises(ValueError):
             M.prepare(synth().drop(columns=["avg_added"]))
@@ -108,6 +119,45 @@ class TestLeakageDesign(unittest.TestCase):
         dup = synth(); dup.loc[1, "genre_combo"] = dup.loc[0, "genre_combo"]
         with self.assertRaises(ValueError):
             M.prepare(dup)
+
+
+class TestCrossValidation(unittest.TestCase):
+    def test_thresholds_use_fold_training_rows_only(self):
+        d = M.prepare(synth(n=200))
+        per, summ, cms = M.cv_run(d, folds=5)
+        from sklearn.model_selection import KFold
+        for k, (tr, te) in enumerate(KFold(5, shuffle=True, random_state=42).split(d)):
+            expect = d.iloc[tr]["avg_added"].mean()
+            got = per[(per.fold == k)]["threshold"].unique()
+            self.assertEqual(len(got), 1)
+            self.assertAlmostEqual(got[0], expect)
+            self.assertNotAlmostEqual(got[0], d["avg_added"].mean())
+
+    def test_confusion_matrices_cover_every_row_once(self):
+        d = M.prepare(synth(n=200))
+        _, _, cms = M.cv_run(d)
+        for m, c in cms.items():
+            self.assertEqual(int(c.sum()), len(d), m)
+
+    def test_cv_ranks_leaky_control_above_baseline_on_noise_and_honest_models_near_baseline(self):
+        _, summ, _ = M.cv_run(synth(n=400))
+        auc = dict(zip(summ["model"], summ["roc_auc_mean"]))
+        self.assertGreater(auc["leaky_control"], 0.95)
+        self.assertAlmostEqual(auc["majority_baseline"], 0.5)
+        self.assertLess(auc["novelty_only"], 0.75)
+
+    def test_outputs_written(self):
+        with tempfile.TemporaryDirectory() as t:
+            csv = os.path.join(t, "g.csv"); synth(n=120).to_csv(csv, index=False)
+            M.main(csv, os.path.join(t, "out"))
+            for f in ("comparison_results.csv", "cv_results.csv", "cv_summary.csv", "confusion_matrices.csv",
+                      "comparison_plot.png", "confusion_matrices.png"):
+                self.assertTrue(os.path.getsize(os.path.join(t, "out", f)) > 0, f)
+
+    def test_single_class_fold_rejected(self):
+        d = synth(n=40); d["avg_added"] = 100.0  # constant -> every label is 'success'
+        with self.assertRaises(ValueError):
+            M.cv_run(d)
 
 
 if __name__ == "__main__":

@@ -29,8 +29,12 @@ Python scripts in `pipeline/` implement collection → aggregation → leaky-vs-
 ```bash
 RAWG_API_KEY=<your key> python3 pipeline/collect_rawg.py raw_games.jsonl 500   # key via env only
 python3 pipeline/preprocess.py raw_games.jsonl genre_combinations.csv
-python3 pipeline/compare_models.py genre_combinations.csv comparison_results.csv
+python3 pipeline/compare_models.py genre_combinations.csv results/   # single split + 5-fold CV + baseline + plots
 python3 -m unittest tests/test_pipeline.py                                      # mocked HTTP + synthetic data
 ```
 
-**Status:** `api.rawg.io` was unreachable from the build environment, so no real data were collected and **no real comparison results exist**. The 8 tests use mocked HTTP and synthetic tables only; they verify code behaviour (train-only threshold, identical test rows, leaky control detects leakage on noise, key never written, bad inputs rejected). Synthetic outcomes are not game-success prediction performance. Original R scripts are unchanged and were not executed (R unavailable).
+**Comparison design:** models = `majority_baseline` (most-frequent class), `leaky_control` (includes `avg_added`, the label's source), `novelty_only`, `genre_structure`. Besides the single 80/20 split, `cv_run` does 5-fold CV in which the success threshold (mean `avg_added`) is computed from **each fold's training rows only**. Outputs: `comparison_results.csv`, `cv_results.csv`, `cv_summary.csv`, `confusion_matrices.csv` (pooled over folds), `comparison_plot.png`, `confusion_matrices.png`.
+
+**Status:** `api.rawg.io` was unreachable from the build environment, so no real data were collected and **no real comparison results exist**. The 14 tests use mocked HTTP and synthetic tables only; they verify code behaviour (fold-train-only thresholds, majority baseline = AUC 0.5, confusion matrices cover each row once, output files,  identical test rows, leaky control detects leakage on noise, key never written, bad inputs rejected). Synthetic outcomes are not game-success prediction performance. Original R scripts are unchanged and were not executed (R unavailable).
+
+**Real-data model performance: not measured.** No RAWG data were available, so no result, graph or metric from real data is included; synthetic runs were only used to check that the code and plots work and are not committed.
