@@ -1,0 +1,5 @@
+__pycache__/
+*.jsonl
+genre_combinations.csv
+comparison_results.csv
+.env

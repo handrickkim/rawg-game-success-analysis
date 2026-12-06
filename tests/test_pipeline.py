@@ -1,0 +1,114 @@
+"""Tests with MOCKED HTTP and SYNTHETIC data. Nothing here is a real RAWG result or a
+game-success prediction performance; it only verifies that the code behaves as designed."""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "pipeline"))
+import collect_rawg as C  # noqa: E402
+import compare_models as M  # noqa: E402
+import preprocess as P  # noqa: E402
+
+
+class FakeResp(io.BytesIO):
+    status = 200
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+def synth(n=200, seed=0, signal=False):
+    rng = np.random.default_rng(seed)
+    n_genres = rng.integers(1, 5, n)
+    count = rng.integers(5, 60, n)
+    added = rng.gamma(2, 400, n)  # independent of novelty/structure unless signal=True
+    if signal:
+        added = added + 3000 * (np.log1p(n_genres) / count)
+    return pd.DataFrame({"genre_combo": [f"g{i}" for i in range(n)], "count": count,
+                         "n_genres": n_genres, "avg_added": added})
+
+
+class TestCollect(unittest.TestCase):
+    def test_collect_with_mock_and_dedup_and_no_key_leak(self):
+        calls = []
+        def opener(url, timeout=0):
+            calls.append(url)
+            page = int(url.split("page=")[1].split("&")[0])
+            res = [{"id": 1, "name": "a", "genres": [{"name": "Action"}]},
+                   {"id": 10 + page, "name": "b", "genres": []}]
+            return FakeResp(json.dumps({"results": res}).encode())
+        with tempfile.TemporaryDirectory() as t:
+            out = os.path.join(t, "r.jsonl")
+            n = C.collect(out, pages=3, key="TESTKEY", opener=opener, delay=0)
+            self.assertEqual(n, 4)  # id 1 once + 3 distinct
+            with open(out) as fh:
+                self.assertNotIn("TESTKEY", fh.read())
+        self.assertEqual(len(calls), 3)
+
+    def test_failed_page_skipped(self):
+        def opener(url, timeout=0): raise OSError("boom")
+        self.assertIsNone(C.fetch_page(1, "K", opener))
+
+    def test_requires_env_key(self):
+        os.environ.pop("RAWG_API_KEY", None)
+        with self.assertRaises(SystemExit):
+            C.collect("/tmp/x.jsonl", pages=1)
+
+
+class TestPreprocess(unittest.TestCase):
+    def test_aggregation_and_min_count(self):
+        recs = []
+        for i in range(6):
+            recs.append({"genres": [{"name": "RPG"}, {"name": "Action"}], "added": 100 * i, "rating": 4,
+                         "playtime": 5, "ratings_count": 10})
+        for i in range(4):
+            recs.append({"genres": [{"name": "Puzzle"}], "added": 1, "rating": 3, "playtime": 1, "ratings_count": 1})
+        recs.append({"genres": [], "added": 1})
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, "r.jsonl")
+            with open(p, "w") as fh:
+                fh.write("\n".join(json.dumps(r) for r in recs))
+            df = P.combos(p)
+        self.assertEqual(list(df["genre_combo"]), ["Action+RPG"])  # sorted names, Puzzle (4) dropped
+        self.assertEqual(int(df.loc[0, "count"]), 6)
+        self.assertEqual(int(df.loc[0, "n_genres"]), 2)
+        self.assertAlmostEqual(df.loc[0, "avg_added"], 250)
+
+
+class TestLeakageDesign(unittest.TestCase):
+    def test_threshold_uses_train_only(self):
+        d = M.prepare(synth())
+        train, test, thr = M.split_and_label(d)
+        self.assertAlmostEqual(thr, train["avg_added"].mean())
+        self.assertNotAlmostEqual(thr, d["avg_added"].mean())
+
+    def test_same_test_rows_for_all_models_and_deterministic(self):
+        r1, _ = M.run(synth()); r2, _ = M.run(synth())
+        pd.testing.assert_frame_equal(r1, r2)
+        self.assertEqual(list(r1["model"]), list(M.FEATURES))
+
+    def test_leaky_control_detects_leakage_on_pure_noise(self):
+        # added is independent of novelty/structure here: only the leaky model can score high
+        r, _ = M.run(synth(n=400, signal=False))
+        auc = dict(zip(r["model"], r["roc_auc"]))
+        self.assertGreater(auc["leaky_control"], 0.95)
+        self.assertLess(auc["novelty_only"], 0.75)
+        self.assertLess(auc["genre_structure"], 0.75)
+
+    def test_bad_inputs_rejected(self):
+        with self.assertRaises(ValueError):
+            M.prepare(synth().drop(columns=["avg_added"]))
+        with self.assertRaises(ValueError):
+            M.prepare(synth(n=10))
+        dup = synth(); dup.loc[1, "genre_combo"] = dup.loc[0, "genre_combo"]
+        with self.assertRaises(ValueError):
+            M.prepare(dup)
+
+
+if __name__ == "__main__":
+    unittest.main()
