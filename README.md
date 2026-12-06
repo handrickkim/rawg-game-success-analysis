@@ -19,3 +19,6 @@ The original exploratory classifier includes variables used to define its target
 
 ## Stack
 R, httr, jsonlite, dplyr, ggplot2, randomForest, arules; Python/pandas for preprocessing as documented in the CV.
+
+## Follow-up: target leakage audit
+[Leakage audit and evaluation design](docs/leakage-audit.md) · [Comparison script](compare_models.R). The original script is preserved. The new experiment is not yet executed because the original data snapshot is unavailable.
